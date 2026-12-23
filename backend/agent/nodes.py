@@ -140,9 +140,12 @@ def verify_answer(state: AgentState) -> dict:
         AnswerVerification
     )
 
-    # A "grounded" verdict that still lists unsupported claims is contradictory;
-    # take the stricter reading.
-    grounded = result.grounded and not result.unsupported_claims
+    # Blank entries are not claims. A "grounded" verdict that still lists a real
+    # unsupported claim is contradictory; take the stricter reading.
+    unsupported_claims = [
+        claim.strip() for claim in result.unsupported_claims if claim.strip()
+    ]
+    grounded = result.grounded and not unsupported_claims
 
     if not grounded:
         logger.warning("Answer rejected as ungrounded: %s", result.reason)
@@ -150,7 +153,7 @@ def verify_answer(state: AgentState) -> dict:
     return {
         "grounded": grounded,
         "verification_reason": result.reason,
-        "unsupported_claims": result.unsupported_claims
+        "unsupported_claims": unsupported_claims
     }
 
 

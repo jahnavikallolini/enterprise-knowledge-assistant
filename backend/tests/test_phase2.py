@@ -284,3 +284,51 @@ def test_retries_exhausted_reraises_original(monkeypatch):
         with pytest.raises(errors.ServerError):
             llm.generate_text("p")
     assert call.call_count == llm.MAX_RETRIES + 1
+
+
+# --- ChunkGrade.relevant is a strict boolean ---------------------------------
+def test_chunk_grade_accepts_only_real_booleans():
+    assert ChunkGrade(index=0, relevant=True).relevant is True
+    assert ChunkGrade(index=0, relevant=False).relevant is False
+    for flag in ("true", "false"):
+        assert ChunkGrade.model_validate_json(
+            '{"index": 0, "relevant": %s}' % flag).relevant is (flag == "true")
+
+
+@pytest.mark.parametrize("bad", ["yes", "true", "on", 1, 0, None])
+def test_chunk_grade_rejects_non_booleans_from_python(bad):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        ChunkGrade(index=0, relevant=bad)
+
+
+@pytest.mark.parametrize("bad_json", ['"yes"', '"true"', '"on"', "1", "0", "null"])
+def test_chunk_grade_rejects_non_booleans_from_json(bad_json):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        GradingResult.model_validate_json(
+            '{"grades": [{"index": 0, "relevant": %s}]}' % bad_json)
+
+
+def test_grading_schema_is_valid_for_gemini_structured_output():
+    from google import genai
+    from google.genai import _transformers
+
+    api = genai.Client(api_key="test-key")._api_client
+    schema = _transformers.t_schema(api, GradingResult)
+    item = schema.properties["grades"].items
+    assert item.properties["relevant"].type.name == "BOOLEAN"
+    assert item.properties["index"].type.name == "INTEGER"
+    assert set(item.required) == {"index", "relevant"}
+
+
+@pytest.mark.parametrize("bad", ['"yes"', "1", "null"])
+def test_malformed_grade_fails_loudly_through_generate_json(bad):
+    # A bad grade must raise, not be treated as relevant or silently dropped.
+    from rag import llm_service as llm
+    resp = types.SimpleNamespace(
+        text='{"grades": [{"index": 0, "relevant": %s}]}' % bad, parsed=None)
+    with mock.patch.object(llm.client.models, "generate_content",
+                           return_value=resp):
+        with pytest.raises(llm.LLMResponseError):
+            llm.generate_json("p", GradingResult)

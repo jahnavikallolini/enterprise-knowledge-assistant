@@ -2,6 +2,7 @@ import os
 import time
 import logging
 
+import httpx
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
@@ -23,12 +24,26 @@ MAX_RETRIES = 3
 RETRY_BASE_DELAY = 1.0
 
 
+# The SDK does not wrap httpx errors, so connection failures and timeouts reach
+# callers as these classes. Only transient network conditions are listed:
+# UnsupportedProtocol, ProxyError and LocalProtocolError indicate a bad
+# configuration or a client bug and must not be retried or reported as 503.
+TRANSIENT_NETWORK_ERRORS = (
+    httpx.TimeoutException,
+    httpx.NetworkError,
+    httpx.RemoteProtocolError,
+)
+
+
 class LLMResponseError(RuntimeError):
     """Gemini returned no usable content, or content that failed validation."""
 
 
 def _is_retryable(exc: Exception) -> bool:
-    """Retry on rate limits (429) and transient server errors (5xx)."""
+    """Retry on 429, 5xx and transient network failures (connect/timeout)."""
+    if isinstance(exc, TRANSIENT_NETWORK_ERRORS):
+        return True
+
     return isinstance(exc, errors.APIError) and (
         exc.code == 429 or (exc.code or 0) >= 500
     )

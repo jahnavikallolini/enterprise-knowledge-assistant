@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 
 class QueryAnalysis(BaseModel):
@@ -14,7 +14,7 @@ class QueryAnalysis(BaseModel):
 
 class ChunkGrade(BaseModel):
     index: int = Field(description="Index of the chunk as shown in the prompt.")
-    relevant: bool
+    relevant: StrictBool  # real true/false only; "yes", 1 etc. are rejected
 
 
 class GradingResult(BaseModel):
@@ -30,7 +30,9 @@ class RewrittenQuery(BaseModel):
 class AnswerVerification(BaseModel):
     """Whether a generated answer is supported by the supplied chunks."""
 
-    grounded: bool = Field(
+    # StrictBool: only a real JSON true/false. "yes", "on", 1 etc. are rejected,
+    # so a malformed verdict can never reach the routing decision.
+    grounded: StrictBool = Field(
         description="True only if every material claim is supported by the chunks."
     )
     reason: str = Field(description="One or two sentences explaining the decision.")
