@@ -4,8 +4,6 @@ from rag.document_loader import load_pdf
 from rag.chunker import chunk_text
 from rag.embedding_service import generate_embeddings
 from rag.vector_store import store_documents
-from rag.retriever import retrieve_context
-from rag.llm_service import generate_answer
 
 
 def process_document(file_path: str):
@@ -54,15 +52,12 @@ def process_document(file_path: str):
 
 
 def ask_question(question: str):
-    context = retrieve_context(question)
+    from agent.graph import get_graph
 
-    answer = generate_answer(
-        question=question,
-        context_chunks=context
-    )
+    result = get_graph().invoke({"question": question})
 
     return {
         "question": question,
-        "answer": answer,
-        "context": context
+        "answer": result["answer"],
+        "context": result["context"]
     }

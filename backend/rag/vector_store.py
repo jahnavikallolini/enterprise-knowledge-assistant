@@ -45,5 +45,37 @@ def delete_document(
     )
 
 
+def list_sources() -> list[str]:
+    """
+    Return the sorted, distinct document filenames stored in the collection.
+    """
+    metadatas = collection.get(include=["metadatas"])["metadatas"]
+
+    return sorted({
+        metadata["source"]
+        for metadata in metadatas
+        if metadata and "source" in metadata
+    })
+
+
+def get_chunks_by_source(
+    filename: str,
+    limit: int | None = None
+) -> list[dict]:
+    """
+    Return stored chunks for one document as [{text, source}].
+    """
+    results = collection.get(
+        where={"source": filename},
+        limit=limit,
+        include=["documents"]
+    )
+
+    return [
+        {"text": document, "source": filename}
+        for document in results["documents"]
+    ]
+
+
 def get_collection():
     return collection

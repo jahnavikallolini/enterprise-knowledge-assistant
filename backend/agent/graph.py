@@ -1,0 +1,31 @@
+from langgraph.graph import StateGraph, START, END
+
+from .state import AgentState
+from . import nodes
+
+_graph = None
+
+
+def build_graph():
+    builder = StateGraph(AgentState)
+
+    builder.add_node("retrieve", nodes.retrieve)
+    builder.add_node("generate", nodes.generate)
+    builder.add_node("finalize", nodes.finalize)
+
+    builder.add_edge(START, "retrieve")
+    builder.add_edge("retrieve", "generate")
+    builder.add_edge("generate", "finalize")
+    builder.add_edge("finalize", END)
+
+    return builder.compile()
+
+
+def get_graph():
+    """Build the workflow on first use and reuse it afterwards."""
+    global _graph
+
+    if _graph is None:
+        _graph = build_graph()
+
+    return _graph
