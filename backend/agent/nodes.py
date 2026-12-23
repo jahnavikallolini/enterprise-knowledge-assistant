@@ -1,37 +1,132 @@
 from rag.retriever import retrieve_context
-from rag.llm_service import generate_answer
+from rag.llm_service import generate_answer, generate_json
 
+from . import prompts
+from .schemas import GradingResult, QueryAnalysis, RewrittenQuery
 from .state import AgentState
 
-RETRIEVAL_K = 3
+RETRIEVAL_K = 5
+MAX_RETRIEVAL_ATTEMPTS = 2  # the initial attempt plus one retry
+
+
+def understand_query(state: AgentState) -> dict:
+    question = state["question"]
+
+    analysis = generate_json(
+        prompts.understand_query_prompt(
+            question,
+            state.get("history", [])
+        ),
+        QueryAnalysis
+    )
+
+    # An empty rewrite is unusable; fall back to the user's own words.
+    standalone = analysis.standalone_query.strip() or question
+
+    return {
+        "standalone_query": standalone,
+        "retrieval_attempts": 0
+    }
 
 
 def retrieve(state: AgentState) -> dict:
+    attempts = state.get("retrieval_attempts", 0)
+
+    # Hard stop: never exceed the attempt limit, whatever routed us here.
+    if attempts >= MAX_RETRIEVAL_ATTEMPTS:
+        return {"documents": []}
+
     documents = retrieve_context(
-        state["question"],
+        state.get("standalone_query") or state["question"],
         k=RETRIEVAL_K
     )
 
-    return {"documents": documents}
+    return {
+        "documents": documents,
+        "retrieval_attempts": attempts + 1
+    }
+
+
+def grade_documents(state: AgentState) -> dict:
+    documents = state.get("documents", [])
+
+    if not documents:
+        return {"relevant_docs": []}
+
+    result = generate_json(
+        prompts.grade_documents_prompt(
+            state.get("standalone_query") or state["question"],
+            documents
+        ),
+        GradingResult
+    )
+
+    # An index is relevant only if every grade given for it says so, so
+    # conflicting duplicates are rejected. Chunks without a grade, or with a
+    # negative or out-of-range index, never match below and count as irrelevant.
+    verdicts = {}
+    for grade in result.grades:
+        verdicts[grade.index] = verdicts.get(grade.index, True) and grade.relevant
+
+    relevant_indexes = {index for index, ok in verdicts.items() if ok}
+
+    return {
+        "relevant_docs": [
+            document
+            for index, document in enumerate(documents)
+            if index in relevant_indexes
+        ]
+    }
+
+
+def route_after_grading(state: AgentState) -> str:
+    if state.get("relevant_docs"):
+        return "generate"
+
+    if state.get("retrieval_attempts", 0) < MAX_RETRIEVAL_ATTEMPTS:
+        return "rewrite_query"
+
+    return "no_answer"
+
+
+def rewrite_query(state: AgentState) -> dict:
+    failed_query = state.get("standalone_query") or state["question"]
+
+    rewritten = generate_json(
+        prompts.rewrite_query_prompt(state["question"], failed_query),
+        RewrittenQuery
+    )
+
+    return {
+        "standalone_query": rewritten.query.strip() or failed_query
+    }
 
 
 def generate(state: AgentState) -> dict:
     answer = generate_answer(
-        question=state["question"],
-        context_chunks=state["documents"]
+        question=state.get("standalone_query") or state["question"],
+        context_chunks=state["relevant_docs"]
     )
 
     return {"answer": answer}
 
 
+def no_answer(state: AgentState) -> dict:
+    # Deterministic: no LLM call, and no citations from irrelevant chunks.
+    return {
+        "answer": prompts.NO_ANSWER_MESSAGE,
+        "relevant_docs": []
+    }
+
+
 def finalize(state: AgentState) -> dict:
-    # Keep the existing citation shape: only source and text.
+    # Keep the existing citation shape: only source and text, no distances.
     context = [
         {
             "source": document["source"],
             "text": document["text"]
         }
-        for document in state["documents"]
+        for document in state.get("relevant_docs", [])
     ]
 
     return {"context": context}

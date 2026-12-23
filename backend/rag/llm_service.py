@@ -5,6 +5,7 @@ import logging
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
+from pydantic import BaseModel, ValidationError
 
 load_dotenv()
 
@@ -20,6 +21,10 @@ logger = logging.getLogger(__name__)
 MODEL_NAME = "gemini-2.5-flash"
 MAX_RETRIES = 3
 RETRY_BASE_DELAY = 1.0
+
+
+class LLMResponseError(RuntimeError):
+    """Gemini returned no usable content, or content that failed validation."""
 
 
 def _is_retryable(exc: Exception) -> bool:
@@ -48,19 +53,38 @@ def _generate_with_retry(contents, config=None):
             time.sleep(delay)
 
 
+def _require_text(response) -> str:
+    """Return response.text, raising instead of returning None or blank."""
+    text = response.text
+
+    if not text or not text.strip():
+        raise LLMResponseError(
+            "Gemini returned an empty response "
+            "(it may have been blocked or truncated)."
+        )
+
+    return text
+
+
 def generate_text(prompt: str, system: str | None = None) -> str:
     config = (
         types.GenerateContentConfig(system_instruction=system)
         if system else None
     )
 
-    return _generate_with_retry(prompt, config).text
+    return _require_text(_generate_with_retry(prompt, config))
 
 
 def generate_json(prompt: str, schema):
     """
     Generate structured output validated against a Pydantic model class.
+
+    Raises TypeError if schema is not a BaseModel subclass, and
+    LLMResponseError if the response is empty or does not match the schema.
     """
+
+    if not (isinstance(schema, type) and issubclass(schema, BaseModel)):
+        raise TypeError("schema must be a Pydantic BaseModel subclass.")
 
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
@@ -72,7 +96,13 @@ def generate_json(prompt: str, schema):
     if isinstance(response.parsed, schema):
         return response.parsed
 
-    return schema.model_validate_json(response.text)
+    try:
+        return schema.model_validate_json(_require_text(response))
+    except ValidationError as exc:
+        raise LLMResponseError(
+            f"Gemini returned structured output that does not match "
+            f"{schema.__name__}: {exc}"
+        ) from exc
 
 
 def generate_answer(
@@ -103,4 +133,4 @@ Question:
 Answer:
 """
 
-    return _generate_with_retry(prompt).text
+    return _require_text(_generate_with_retry(prompt))

@@ -54,7 +54,10 @@ def process_document(file_path: str):
 def ask_question(question: str):
     from agent.graph import get_graph
 
-    result = get_graph().invoke({"question": question})
+    result = get_graph().invoke({
+        "question": question,
+        "retrieval_attempts": 0
+    })
 
     return {
         "question": question,
