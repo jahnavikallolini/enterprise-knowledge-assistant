@@ -7,7 +7,8 @@ from pydantic import BaseModel
 
 from agent import nodes, prompts
 from agent.schemas import (
-    ChunkGrade, GradingResult, QueryAnalysis, RewrittenQuery,
+    AnswerVerification, ChunkGrade, GradingResult, QueryAnalysis,
+    RewrittenQuery,
 )
 from conftest import FakeRetriever, chunk
 
@@ -133,6 +134,7 @@ def test_success_on_first_attempt(graph_env):
     docs = [chunk("leave text", "hr.pdf"), chunk("noise", "x.pdf")]
     llm.add(QueryAnalysis, analysis("What is the leave policy?"))
     llm.add(GradingResult, grades(True, False))
+    llm.add(AnswerVerification, AnswerVerification(grounded=True, reason="ok"))
     retriever = FakeRetriever(docs)
     out, gen = run(graph_env, retriever)
     assert out["answer"] == "ANSWER"
@@ -152,6 +154,7 @@ def test_success_after_rewrite(graph_env):
     llm.add(QueryAnalysis, analysis("time off rules"))
     llm.add(GradingResult, grades(False), grades(True))
     llm.add(RewrittenQuery, RewrittenQuery(query="vacation entitlement"))
+    llm.add(AnswerVerification, AnswerVerification(grounded=True, reason="ok"))
     retriever = FakeRetriever([chunk("unrelated")], [good])
     out, gen = run(graph_env, retriever)
     assert out["answer"] == "ANSWER"

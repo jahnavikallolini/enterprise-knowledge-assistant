@@ -11,4 +11,7 @@ class AgentState(TypedDict, total=False):
     documents: list[dict]       # last retrieval: {text, source, distance}
     relevant_docs: list[dict]   # documents that passed grading
     answer: str
+    grounded: bool              # verifier verdict for `answer`
+    verification_reason: str
+    unsupported_claims: list[str]
     context: list[dict]         # final citations: {source, text}

@@ -1,9 +1,15 @@
+import logging
+
 from rag.retriever import retrieve_context
 from rag.llm_service import generate_answer, generate_json
 
 from . import prompts
-from .schemas import GradingResult, QueryAnalysis, RewrittenQuery
+from .schemas import (
+    AnswerVerification, GradingResult, QueryAnalysis, RewrittenQuery,
+)
 from .state import AgentState
+
+logger = logging.getLogger(__name__)
 
 RETRIEVAL_K = 5
 MAX_RETRIEVAL_ATTEMPTS = 2  # the initial attempt plus one retry
@@ -109,6 +115,47 @@ def generate(state: AgentState) -> dict:
     )
 
     return {"answer": answer}
+
+
+def verify_answer(state: AgentState) -> dict:
+    answer = state.get("answer")
+    relevant_docs = state.get("relevant_docs")
+
+    # Nothing to verify, or nothing to verify it against: never grounded.
+    if not answer or not relevant_docs:
+        return {
+            "grounded": False,
+            "verification_reason": "No answer or supporting context to verify.",
+            "unsupported_claims": []
+        }
+
+    # No try/except on purpose: if Gemini fails or returns unusable output,
+    # the error propagates and the unverified answer is never returned.
+    result = generate_json(
+        prompts.verify_answer_prompt(
+            state.get("standalone_query") or state["question"],
+            answer,
+            relevant_docs
+        ),
+        AnswerVerification
+    )
+
+    # A "grounded" verdict that still lists unsupported claims is contradictory;
+    # take the stricter reading.
+    grounded = result.grounded and not result.unsupported_claims
+
+    if not grounded:
+        logger.warning("Answer rejected as ungrounded: %s", result.reason)
+
+    return {
+        "grounded": grounded,
+        "verification_reason": result.reason,
+        "unsupported_claims": result.unsupported_claims
+    }
+
+
+def route_after_verification(state: AgentState) -> str:
+    return "finalize" if state.get("grounded") is True else "no_answer"
 
 
 def no_answer(state: AgentState) -> dict:

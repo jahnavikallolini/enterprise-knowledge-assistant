@@ -14,6 +14,7 @@ def build_graph():
     builder.add_node("grade_documents", nodes.grade_documents)
     builder.add_node("rewrite_query", nodes.rewrite_query)
     builder.add_node("generate", nodes.generate)
+    builder.add_node("verify_answer", nodes.verify_answer)
     builder.add_node("no_answer", nodes.no_answer)
     builder.add_node("finalize", nodes.finalize)
 
@@ -26,7 +27,12 @@ def build_graph():
         ["generate", "rewrite_query", "no_answer"]
     )
     builder.add_edge("rewrite_query", "retrieve")
-    builder.add_edge("generate", "finalize")
+    builder.add_edge("generate", "verify_answer")
+    builder.add_conditional_edges(
+        "verify_answer",
+        nodes.route_after_verification,
+        ["finalize", "no_answer"]
+    )
     builder.add_edge("no_answer", "finalize")
     builder.add_edge("finalize", END)
 

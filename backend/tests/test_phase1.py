@@ -56,12 +56,15 @@ def test_retriever_distance_and_filter(stores):
 
 def test_graph_lazy_and_runs_with_mocks(graph_env):
     from unittest import mock
-    from agent.schemas import ChunkGrade, GradingResult, QueryAnalysis
+    from agent.schemas import (
+        AnswerVerification, ChunkGrade, GradingResult, QueryAnalysis,
+    )
     llm, nodes, graph = graph_env
     assert graph._graph is None
     docs = [{"text": "t", "source": "s.pdf", "distance": 0.1}]
     llm.add(QueryAnalysis, QueryAnalysis(standalone_query="q?", was_rewritten=False))
     llm.add(GradingResult, GradingResult(grades=[ChunkGrade(index=0, relevant=True)]))
+    llm.add(AnswerVerification, AnswerVerification(grounded=True, reason="ok"))
     with mock.patch.object(nodes, "retrieve_context", return_value=docs), \
          mock.patch.object(nodes, "generate_answer", return_value="ans") as gen:
         g = graph.get_graph()
@@ -74,12 +77,15 @@ def test_graph_lazy_and_runs_with_mocks(graph_env):
 
 def test_ask_question_contract(graph_env):
     from unittest import mock
-    from agent.schemas import ChunkGrade, GradingResult, QueryAnalysis
+    from agent.schemas import (
+        AnswerVerification, ChunkGrade, GradingResult, QueryAnalysis,
+    )
     from services.rag_service import ask_question
     llm, nodes, _ = graph_env
     docs = [{"text": "t", "source": "s.pdf", "distance": 0.1}]
     llm.add(QueryAnalysis, QueryAnalysis(standalone_query="q", was_rewritten=False))
     llm.add(GradingResult, GradingResult(grades=[ChunkGrade(index=0, relevant=True)]))
+    llm.add(AnswerVerification, AnswerVerification(grounded=True, reason="ok"))
     with mock.patch.object(nodes, "retrieve_context", return_value=docs), \
          mock.patch.object(nodes, "generate_answer", return_value="none"):
         r = ask_question("q")
