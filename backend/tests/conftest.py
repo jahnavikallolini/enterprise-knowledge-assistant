@@ -67,12 +67,62 @@ def snapshot_dir(root):
 # Taken before any test runs; compared again when the session ends.
 REAL_DB_BASELINE = snapshot_dir(REAL_DB_DIR)
 
+# --- Conversation database isolation -----------------------------------------
+# Real databases that must never be created, read or changed by the suite:
+#   * the platform default (outside the repo, e.g. %LOCALAPPDATA%\...),
+#   * the old repo-relative default,
+#   * whatever CONVERSATION_DB_PATH the developer's shell had set.
+# Their SQLite sidecars are included. The path is resolved *before* the
+# override below, then CONVERSATION_DB_PATH is pointed at a temp file before
+# any repo module is imported, overriding the developer's shell value.
+from database import conversation_store as _store   # stdlib-only module
+
+_configured_in_shell = bool(os.environ.get(_store.DB_PATH_ENV, "").strip())
+REAL_CONVERSATION_DB = str(_store.default_db_path())
+_real_databases = [
+    REAL_CONVERSATION_DB,
+    os.path.join(BACKEND_DIR, "database", "conversations.sqlite3"),  # old default
+]
+if _configured_in_shell:
+    _real_databases.append(str(_store.get_db_path()))
+
+REAL_CONVERSATION_FILES = list(dict.fromkeys(
+    os.path.normcase(os.path.abspath(db)) + suffix
+    for db in _real_databases
+    for suffix in ("", "-wal", "-shm", "-journal")
+))
+
+SESSION_CONVERSATION_DIR = tempfile.mkdtemp(prefix="eka-test-conversations-")
+atexit.register(shutil.rmtree, SESSION_CONVERSATION_DIR, ignore_errors=True)
+TEST_CONVERSATION_DB = os.path.join(SESSION_CONVERSATION_DIR, "conversations.sqlite3")
+os.environ["CONVERSATION_DB_PATH"] = TEST_CONVERSATION_DB
+
+
+def snapshot_files(paths):
+    """Fingerprint of individual files; absent files are recorded as None."""
+    result = {}
+    for path in paths:
+        if not os.path.exists(path):
+            result[path] = None
+            continue
+        with open(path, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()
+        info = os.stat(path)
+        result[path] = (info.st_size, info.st_mtime_ns, digest)
+    return result
+
+
+REAL_CONVERSATION_BASELINE = snapshot_files(REAL_CONVERSATION_FILES)
+
 
 def pytest_sessionfinish(session, exitstatus):
-    after = snapshot_dir(REAL_DB_DIR)
-    if after != REAL_DB_BASELINE:
+    if snapshot_dir(REAL_DB_DIR) != REAL_DB_BASELINE:
         print("\nERROR: the suite modified the real development ChromaDB "
               f"at {REAL_DB_DIR}")
+        session.exitstatus = 1
+    if snapshot_files(REAL_CONVERSATION_FILES) != REAL_CONVERSATION_BASELINE:
+        print("\nERROR: the suite created or modified the real conversation "
+              f"database (guarded: {REAL_CONVERSATION_FILES[0]} and others)")
         session.exitstatus = 1
 
 # Importing rag.embedding_service loads SentenceTransformer (slow, downloads

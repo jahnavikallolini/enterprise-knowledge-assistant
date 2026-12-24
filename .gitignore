@@ -20,6 +20,9 @@ ENV/
 # -------------------------
 backend/database/chroma_db/
 
+# Conversation history (SQLite) and its -wal / -shm / -journal files
+backend/database/conversations.sqlite3*
+
 # Uploaded documents
 backend/uploads/
 
