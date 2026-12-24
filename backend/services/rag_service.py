@@ -51,13 +51,21 @@ def process_document(file_path: str):
     }
 
 
-def ask_question(question: str):
+def ask_question(question: str, history: list[dict] | None = None):
     from agent.graph import get_graph
 
-    result = get_graph().invoke({
+    state = {
         "question": question,
         "retrieval_attempts": 0
-    })
+    }
+
+    # Only seeded when given, so calls without history are exactly as before.
+    # History is for interpreting the question (understand_query); it is never
+    # evidence.
+    if history:
+        state["history"] = [dict(turn) for turn in history]
+
+    result = get_graph().invoke(state)
 
     return {
         "question": question,

@@ -96,10 +96,12 @@ def route_after_grading(state: AgentState) -> str:
 
 
 def rewrite_query(state: AgentState) -> dict:
+    # Anchor on the resolved query (the raw follow-up, e.g. "and sick leave?",
+    # means nothing without history). The original question is only a fallback.
     failed_query = state.get("standalone_query") or state["question"]
 
     rewritten = generate_json(
-        prompts.rewrite_query_prompt(state["question"], failed_query),
+        prompts.rewrite_query_prompt(failed_query),
         RewrittenQuery
     )
 
