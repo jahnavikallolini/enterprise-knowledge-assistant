@@ -9,13 +9,25 @@ import Input from "./ui/Input";
 interface ChatInputProps {
   onSend: (message: string) => void;
   disabled?: boolean;
+  // A question whose request failed; put back so it can be edited and resent.
+  draft?: { id: number; text: string } | null;
 }
 
 export default function ChatInput({
   onSend,
   disabled = false,
+  draft = null,
 }: ChatInputProps) {
   const [message, setMessage] = useState("");
+  const [appliedDraftId, setAppliedDraftId] = useState<number | null>(null);
+
+  // Adjusting state while rendering (not in an effect): applies each failed
+  // draft once, and never overwrites something the user has typed since.
+  if (draft && draft.id !== appliedDraftId) {
+    setAppliedDraftId(draft.id);
+
+    if (!message.trim()) setMessage(draft.text);
+  }
 
   const handleSend = () => {
     if (!message.trim() || disabled) return;
@@ -43,6 +55,7 @@ export default function ChatInput({
         <Button
           onClick={handleSend}
           disabled={disabled}
+          aria-label="Send message"
         >
           <Send size={18} />
         </Button>

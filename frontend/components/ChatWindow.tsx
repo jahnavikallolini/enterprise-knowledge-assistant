@@ -9,12 +9,28 @@ import {
 } from "lucide-react";
 
 import ChatInput from "./ChatInput";
+import ConversationBanner from "./ConversationBanner";
+import ConversationToolbar from "./ConversationToolbar";
 import MessageBubble from "./MessageBubble";
 
 import useChat from "@/hooks/useChat";
 
 export default function ChatWindow() {
-  const { messages, loading, sendMessage } = useChat();
+  const {
+    messages,
+    conversationId,
+    status,
+    banner,
+    draft,
+    busy,
+    restoring,
+    canDelete,
+    sendMessage,
+    newChat,
+    deleteConversation,
+    retryRestore,
+    dismissBanner,
+  } = useChat();
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -24,15 +40,31 @@ export default function ChatWindow() {
     });
   }, [messages]);
 
-  // Only the initial assistant message exists
+  // No conversation is active (or its restoration has not started yet)
   const isInitialState =
-    messages.length === 1 &&
-    messages[0].role === "assistant";
+    messages.length === 0 && !restoring && status !== "restore_failed";
 
   return (
     <section className="flex flex-1 flex-col bg-slate-50">
+      <ConversationToolbar
+        hasConversation={conversationId !== null}
+        canDelete={canDelete}
+        deleting={status === "deleting"}
+        newChatDisabled={status === "deleting"}
+        onNewChat={newChat}
+        onDelete={deleteConversation}
+      />
+
       <div className="flex-1 overflow-y-auto scroll-smooth">
-        {isInitialState ? (
+        {restoring ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex h-full items-center justify-center text-sm text-slate-500"
+          >
+            Loading conversation...
+          </div>
+        ) : isInitialState ? (
           <div className="mx-auto flex h-full max-w-3xl flex-col items-center justify-center px-8 text-center">
             <div className="mb-6 rounded-full bg-blue-100 p-5">
               <Bot className="h-10 w-10 text-blue-700" />
@@ -86,7 +118,7 @@ export default function ChatWindow() {
           <div className="mx-auto flex w-full max-w-5xl flex-col gap-10 px-10 py-8">
             {messages.map((msg, index) => (
               <MessageBubble
-                key={index}
+                key={msg.key ?? index}
                 role={msg.role}
                 message={msg.message}
                 sources={msg.sources}
@@ -98,9 +130,20 @@ export default function ChatWindow() {
         )}
       </div>
 
+      {banner && (
+        <ConversationBanner
+          banner={banner}
+          onDismiss={dismissBanner}
+          onRetry={
+            status === "restore_failed" ? retryRestore : undefined
+          }
+        />
+      )}
+
       <ChatInput
         onSend={sendMessage}
-        disabled={loading}
+        disabled={busy}
+        draft={draft}
       />
     </section>
   );

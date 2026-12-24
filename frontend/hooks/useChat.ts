@@ -1,75 +1,40 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
-import {
-  INITIAL_MESSAGE,
-  THINKING_MESSAGE,
-  ERROR_MESSAGE,
-} from "@/constants/chat";
+import { chatStore } from "@/lib/chatStore";
 
-import { Message } from "@/types";
-import { askQuestion } from "@/services/chatService";
-
+/**
+ * React binding for the conversation controller (lib/conversationController).
+ * All behaviour lives in the controller; this only subscribes to it and starts
+ * restoration once (the controller ignores repeated calls, so Strict Mode's
+ * double effect does not send a second request).
+ */
 export default function useChat() {
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      role: "assistant",
-      message: INITIAL_MESSAGE,
-    },
-  ]);
+  const state = useSyncExternalStore(
+    chatStore.subscribe,
+    chatStore.getSnapshot,
+    chatStore.getServerSnapshot
+  );
 
-  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    void chatStore.restore();
+  }, []);
 
-  const sendMessage = async (question: string) => {
-    setLoading(true);
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        role: "user",
-        message: question,
-      },
-      {
-        role: "assistant",
-        message: THINKING_MESSAGE,
-        loading: true,
-      },
-    ]);
-
-    try {
-      const response = await askQuestion(question);
-
-      setMessages((prev) => {
-        const updated = [...prev];
-
-        updated[updated.length - 1] = {
-          role: "assistant",
-          message: response.answer,
-          sources: response.context,
-        };
-
-        return updated;
-      });
-    } catch {
-      setMessages((prev) => {
-        const updated = [...prev];
-
-        updated[updated.length - 1] = {
-          role: "assistant",
-          message: ERROR_MESSAGE,
-        };
-
-        return updated;
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { status } = state;
 
   return {
-    messages,
-    loading,
-    sendMessage,
+    ...state,
+    loading: status === "sending",
+    restoring: status === "restoring",
+    // The input and delete are unavailable while anything is in progress, or
+    // while a failed restore is waiting for Retry / New Chat.
+    busy: status !== "idle",
+    canDelete: state.conversationId !== null && status === "idle",
+    sendMessage: chatStore.sendMessage,
+    newChat: chatStore.newChat,
+    deleteConversation: chatStore.deleteConversation,
+    retryRestore: chatStore.retryRestore,
+    dismissBanner: chatStore.dismissBanner,
   };
 }

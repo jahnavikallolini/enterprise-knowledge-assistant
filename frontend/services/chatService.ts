@@ -1,9 +1,22 @@
 import api from "./api";
+import { toApiError } from "./errors";
 
-export async function askQuestion(question: string) {
-  const response = await api.post("/chat/", {
-    question,
-  });
+import type { ChatResponse } from "@/types";
 
-  return response.data;
+export async function askQuestion(
+  question: string,
+  conversationId: string | null = null
+): Promise<ChatResponse> {
+  // Omit conversation_id entirely for a new conversation.
+  const body = conversationId
+    ? { question, conversation_id: conversationId }
+    : { question };
+
+  try {
+    const response = await api.post<ChatResponse>("/chat/", body);
+
+    return response.data;
+  } catch (error) {
+    throw toApiError(error);
+  }
 }
