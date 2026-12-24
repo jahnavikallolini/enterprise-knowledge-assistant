@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from routes.chat import router as chat_router
 from routes.upload import router as upload_router
 from routes.documents import router as documents_router
+from routes.conversations import router as conversations_router
 
 from models.schemas import HealthResponse
 
@@ -41,3 +42,4 @@ def health():
 app.include_router(upload_router)
 app.include_router(chat_router)
 app.include_router(documents_router)
+app.include_router(conversations_router)

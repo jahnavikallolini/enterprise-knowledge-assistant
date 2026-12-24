@@ -33,7 +33,10 @@ def test_success_contract_is_unchanged(client):
               "context": [{"source": "s.pdf", "text": "t"}]}
     res = post(client, return_value=result)
     assert res.status_code == 200
-    assert res.json() == result
+    body = res.json()
+    # Phase 4.3 adds conversation_id; every existing field is unchanged.
+    assert body.pop("conversation_id")
+    assert body == result
 
 
 @pytest.mark.parametrize("exc", [
