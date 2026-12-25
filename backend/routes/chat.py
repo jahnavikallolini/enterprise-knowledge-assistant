@@ -3,10 +3,12 @@ import logging
 from fastapi import APIRouter, HTTPException
 from google.genai import errors
 
-from database.conversation_store import ConversationNotFound
+from database.conversation_store import ConversationFull, ConversationNotFound
 from models.schemas import ChatRequest, ChatResponse
 from rag.llm_service import LLMResponseError, TRANSIENT_NETWORK_ERRORS
-from routes.conversations import NOT_FOUND_DETAIL, STORAGE_UNAVAILABLE_DETAIL
+from routes.conversations import (
+    CONVERSATION_FULL_DETAIL, NOT_FOUND_DETAIL, storage_guard,
+)
 from services import conversation_service as conversations
 from services.rag_service import ask_question
 
@@ -30,20 +32,23 @@ def chat(request: ChatRequest):
     # 1. Continuing a conversation: it must exist (404 otherwise, before any
     #    LLM call), and its bounded history is built by the Phase 4.2 builder.
     history = None
+    conversation_id = None
 
     if request.conversation_id is not None:
         try:
-            history = conversations.load_history(request.conversation_id)
+            # Canonical (lowercase) form: used for every lookup and returned.
+            conversation_id = conversations.canonical_id(request.conversation_id)
+
+            with storage_guard():
+                history = conversations.load_history(conversation_id)
 
         except ConversationNotFound:
             raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL)
 
-        except conversations.STORAGE_ERRORS:
-            logger.exception("Conversation storage error")
-            raise HTTPException(
-                status_code=503,
-                detail=STORAGE_UNAVAILABLE_DETAIL
-            )
+        except ConversationFull:
+            # Refused before any model call; the same limit is enforced
+            # atomically when the turn is saved.
+            raise HTTPException(status_code=409, detail=CONVERSATION_FULL_DETAIL)
 
     # 2. Generate. Nothing has been written yet, so any failure here leaves no
     #    trace in the conversation store.
@@ -91,26 +96,30 @@ def chat(request: ChatRequest):
         logger.error("Generated answer was empty after sanitizing")
         raise HTTPException(status_code=503, detail=UNAVAILABLE_DETAIL)
 
+    # Citations get the same treatment: what is saved is what is returned.
+    context = conversations.storable_context(response["context"])
+
     try:
-        conversation_id = conversations.save_turn(
-            request.conversation_id,
-            request.question,
-            answer,
-            response["context"]
-        )
+        with storage_guard():
+            conversation_id = conversations.save_turn(
+                conversation_id,
+                request.question,
+                answer,
+                context
+            )
 
     except ConversationNotFound:
         # Deleted while the answer was being generated. The turn is not saved
         # and no new conversation is silently created in its place.
         raise HTTPException(status_code=404, detail=NOT_FOUND_DETAIL)
 
-    except conversations.STORAGE_ERRORS:
-        logger.exception("Conversation storage error")
-        raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE_DETAIL)
+    except ConversationFull:
+        # Another request took the last slot while this answer was generated.
+        raise HTTPException(status_code=409, detail=CONVERSATION_FULL_DETAIL)
 
     return ChatResponse(
         question=response["question"],
         answer=answer,
-        context=response["context"],
+        context=context,
         conversation_id=conversation_id
     )

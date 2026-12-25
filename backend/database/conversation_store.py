@@ -17,6 +17,7 @@ import logging
 import os
 import posixpath
 import random
+import re
 import sqlite3
 import sys
 import threading
@@ -37,6 +38,13 @@ DB_FILENAME = "conversations.sqlite3"
 SCHEMA_VERSION = 1
 BUSY_TIMEOUT_SECONDS = 30
 ASSISTANT_KINDS = ("answer", "no_answer")
+
+# Resource limits. A "turn" is one user message plus its assistant reply.
+# Appends beyond the limit are refused (nothing is ever deleted silently), and
+# reads never return more than the limit allows, even for a conversation that
+# was written before the limit existed.
+MAX_TURNS_PER_CONVERSATION = 100
+MAX_MESSAGES_PER_TURN = 2
 
 # One statement per entry: they run inside a single BEGIN IMMEDIATE transaction
 # (SQLite DDL is transactional), so the schema is created completely or not at
@@ -88,6 +96,10 @@ class ConversationNotFound(LookupError):
 
 class UnsupportedSchemaVersion(RuntimeError):
     """The database was created by a newer version of the application."""
+
+
+class ConversationFull(RuntimeError):
+    """The conversation already holds MAX_TURNS_PER_CONVERSATION turns."""
 
 
 class WalUnavailable(RuntimeError):
@@ -340,10 +352,30 @@ def generate_conversation_id() -> str:
     return str(uuid.uuid4())
 
 
+# 36-character hyphenated or 32-character bare hex, nothing else. uuid.UUID()
+# alone also accepts braces, "urn:uuid:" and, through int(), stray whitespace
+# and underscores: all of which would name the same row under many spellings.
+_UUID_TEXT = re.compile(
+    r"[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?"
+    r"[0-9a-fA-F]{12}"
+)
+
+
+def normalize_conversation_id(conversation_id) -> str:
+    """The canonical (lowercase, hyphenated) form of a valid UUID4, or raise
+    InvalidConversationId. This is the only form stored or returned."""
+    return _validate_id(conversation_id)
+
+
 def _validate_id(conversation_id: str) -> str:
     """Return the canonical lowercase UUID4 string, or raise."""
+    text = conversation_id if isinstance(conversation_id, str) else ""
+
+    if not _UUID_TEXT.fullmatch(text):
+        raise InvalidConversationId("Invalid conversation id.")
+
     try:
-        parsed = uuid.UUID(str(conversation_id))
+        parsed = uuid.UUID(text)
     except (ValueError, AttributeError, TypeError):
         raise InvalidConversationId("Invalid conversation id.") from None
 
@@ -351,6 +383,16 @@ def _validate_id(conversation_id: str) -> str:
         raise InvalidConversationId("Invalid conversation id.")
 
     return str(parsed)
+
+
+def _is_utf8_encodable(value: str) -> bool:
+    """False for text holding a lone surrogate, which SQLite cannot store."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+
+    return True
 
 
 def _clean_sources(sources) -> str | None:
@@ -372,6 +414,9 @@ def _clean_sources(sources) -> str | None:
         if not isinstance(source, str) or not isinstance(text, str):
             raise ValueError("Citations need string 'source' and 'text'.")
 
+        if not (_is_utf8_encodable(source) and _is_utf8_encodable(text)):
+            raise ValueError("Citations must be valid Unicode text.")
+
         cleaned.append({"source": source, "text": text})
 
     return json.dumps(cleaned, ensure_ascii=False)
@@ -386,6 +431,9 @@ def _validate_turn(question, answer, kind):
         # the CHECK constraint alone would reject only some of these.
         if "\x00" in value:
             raise ValueError(f"{name} must not contain NUL characters.")
+
+        if not _is_utf8_encodable(value):
+            raise ValueError(f"{name} must be valid Unicode text.")
 
     if kind not in ASSISTANT_KINDS:
         raise ValueError(f"kind must be one of {ASSISTANT_KINDS}.")
@@ -420,6 +468,19 @@ def _write_turn(conn, conversation_id, question, answer, kind, sources_json,
 
             if exists is None:
                 raise ConversationNotFound("Conversation not found.")
+
+            # Counted under the write lock taken by BEGIN IMMEDIATE, so two
+            # concurrent appends can never both see room for the last turn.
+            turns = conn.execute(
+                "SELECT COUNT(*) FROM messages "
+                "WHERE conversation_id = ? AND role = 'user'",
+                (conversation_id,)
+            ).fetchone()[0]
+
+            if turns >= MAX_TURNS_PER_CONVERSATION:
+                raise ConversationFull(
+                    f"Conversation already has {turns} turns "
+                    f"(limit {MAX_TURNS_PER_CONVERSATION}).")
 
         _insert_message(conn, conversation_id, "user", question, None, None, now)
         _insert_message(conn, conversation_id, "assistant", answer, kind,
@@ -521,10 +582,15 @@ def get_conversation(conversation_id: str) -> dict | None:
             if conversation is None:
                 return None
 
-            rows = conn.execute(
-                "SELECT * FROM messages WHERE conversation_id = ? ORDER BY id",
-                (conversation_id,)
-            ).fetchall()
+            # Bounded: the newest messages up to the per-conversation limit,
+            # returned oldest first. Conversations written through this module
+            # never exceed the limit; this protects older, larger ones.
+            rows = list(reversed(conn.execute(
+                "SELECT * FROM messages WHERE conversation_id = ? "
+                "ORDER BY id DESC LIMIT ?",
+                (conversation_id,
+                 MAX_TURNS_PER_CONVERSATION * MAX_MESSAGES_PER_TURN)
+            ).fetchall()))
 
         finally:
             if conn.in_transaction:
@@ -564,6 +630,18 @@ def delete_conversation(conversation_id: str) -> bool:
             raise
 
     return deleted > 0
+
+
+def count_turns(conversation_id: str) -> int:
+    """Number of turns (user messages) in a conversation (0 if none)."""
+    conversation_id = _validate_id(conversation_id)
+
+    with closing(_connect()) as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM messages "
+            "WHERE conversation_id = ? AND role = 'user'",
+            (conversation_id,)
+        ).fetchone()[0]
 
 
 def count_messages(conversation_id: str) -> int:

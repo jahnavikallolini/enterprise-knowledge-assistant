@@ -4,6 +4,12 @@ from pydantic import BaseModel, ValidationError, field_validator
 from pydantic_core import InitErrorDetails
 
 
+# Longest accepted question, in Unicode characters (code points, not bytes).
+# Far beyond any real question, yet small enough that a request cannot make the
+# query-understanding prompt, the embedding call or the stored turn unbounded.
+MAX_QUESTION_CHARS = 10_000
+
+
 class ChatRequest(BaseModel):
     question: str
     # Omit to start a new conversation; send the id from a previous response to
@@ -18,6 +24,11 @@ class ChatRequest(BaseModel):
         # rather than after paying for an LLM call.
         if not value.strip():
             raise ValueError("question must not be blank")
+
+        if len(value) > MAX_QUESTION_CHARS:
+            raise ValueError(
+                f"question must be at most {MAX_QUESTION_CHARS} characters long"
+            )
 
         if "\x00" in value:
             raise ValueError("question must not contain NUL characters")
