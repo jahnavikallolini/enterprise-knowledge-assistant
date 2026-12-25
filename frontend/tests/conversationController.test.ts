@@ -8,6 +8,7 @@ import {
   type IdStorage,
 } from "../lib/conversationController.ts";
 import {
+  CONVERSATION_NOT_FOUND_DETAIL,
   DELETE_MESSAGES,
   ERROR_MESSAGE,
   RESTORE_MESSAGES,
@@ -50,6 +51,11 @@ function memoryStorage(initial: string | null = null) {
   };
 
   return { storage, store };
+}
+
+/** The backend's own "no such conversation" answer (404 + its fixed detail). */
+function goneError() {
+  return new ApiError(404, "nf", { detail: CONVERSATION_NOT_FOUND_DETAIL });
 }
 
 const SRC = [{ source: "hr.pdf", text: "Ten days of leave." }];
@@ -206,7 +212,7 @@ describe("restoring", () => {
   it("404: clears the stale id and starts an empty chat with a notice", async () => {
     const { controller, store } = setup({
       stored: "gone",
-      api: { getConversation: async () => { throw new ApiError(404, "nf"); } },
+      api: { getConversation: async () => { throw goneError(); } },
     });
     await controller.restore();
     const s = state(controller);
@@ -433,7 +439,7 @@ describe("sending", () => {
     const { controller, store } = setup({
       api: {
         sendChat: async (q, id) => {
-          if (gone) throw new ApiError(404, "nf");
+          if (gone) throw goneError();
           return reply(id ?? "c1");
         },
       },
@@ -590,7 +596,7 @@ describe("deleting", () => {
 
   it("404 means it is already gone: treated as success", async () => {
     const { controller, store } = setup({
-      api: { deleteConversation: async () => { throw new ApiError(404, "nf"); } },
+      api: { deleteConversation: async () => { throw goneError(); } },
     });
     await controller.sendMessage("one");
     assert.equal(await controller.deleteConversation(), true);
@@ -646,7 +652,7 @@ describe("deleting", () => {
   it("a deleted conversation id left in storage is handled on the next load", async () => {
     const { controller, store } = setup({
       stored: "deleted-elsewhere",
-      api: { getConversation: async () => { throw new ApiError(404, "nf"); } },
+      api: { getConversation: async () => { throw goneError(); } },
     });
     await controller.restore();
     assert.equal(store.value, null);

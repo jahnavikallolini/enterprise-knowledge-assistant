@@ -25,7 +25,7 @@ export default function ChatWindow() {
     busy,
     restoring,
     canDelete,
-    sendMessage,
+    submitMessage,
     newChat,
     deleteConversation,
     retryRestore,
@@ -133,15 +133,15 @@ export default function ChatWindow() {
       {banner && (
         <ConversationBanner
           banner={banner}
+          status={status}
           onDismiss={dismissBanner}
-          onRetry={
-            status === "restore_failed" ? retryRestore : undefined
-          }
+          onRetry={retryRestore}
+          onNewChat={newChat}
         />
       )}
 
       <ChatInput
-        onSend={sendMessage}
+        onSubmit={submitMessage}
         disabled={busy}
         draft={draft}
       />

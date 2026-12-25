@@ -2,20 +2,27 @@
 
 import { AlertCircle, Info, X } from "lucide-react";
 
-import type { Banner } from "@/lib/conversationController";
+import { NEW_CHAT_ACTION_LABEL } from "@/constants/chat";
+import type { Banner, Status } from "@/lib/conversationController";
+import { bannerActions } from "@/lib/bannerModel";
 
 interface ConversationBannerProps {
   banner: Banner;
+  status: Status;
   onDismiss: () => void;
-  onRetry?: () => void;
+  onRetry: () => void;
+  onNewChat: () => void;
 }
 
 export default function ConversationBanner({
   banner,
+  status,
   onDismiss,
   onRetry,
+  onNewChat,
 }: ConversationBannerProps) {
   const isError = banner.tone === "error";
+  const actions = bannerActions(banner, status);
 
   return (
     <div
@@ -34,13 +41,23 @@ export default function ConversationBanner({
 
       <p className="flex-1 leading-6">{banner.message}</p>
 
-      {onRetry && (
+      {actions.retry && (
         <button
           type="button"
           onClick={onRetry}
-          className="rounded-md px-2 py-1 font-medium underline hover:bg-red-100"
+          className="rounded-md px-2 py-1 font-medium underline hover:bg-red-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
         >
           Retry
+        </button>
+      )}
+
+      {actions.newChat && (
+        <button
+          type="button"
+          onClick={onNewChat}
+          className="rounded-md px-2 py-1 font-medium underline hover:bg-red-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+        >
+          {NEW_CHAT_ACTION_LABEL}
         </button>
       )}
 

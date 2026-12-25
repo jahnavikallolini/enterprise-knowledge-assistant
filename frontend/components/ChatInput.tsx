@@ -1,41 +1,29 @@
 "use client";
 
-import { useState } from "react";
 import { Send } from "lucide-react";
 
 import Button from "./ui/Button";
 import Input from "./ui/Input";
 
+import { useDraftInput, type InputDraft } from "@/hooks/useDraftInput";
+
 interface ChatInputProps {
-  onSend: (message: string) => void;
+  onSubmit: (message: string) => { accepted: boolean };
   disabled?: boolean;
   // A question whose request failed; put back so it can be edited and resent.
-  draft?: { id: number; text: string } | null;
+  draft?: InputDraft | null;
 }
 
 export default function ChatInput({
-  onSend,
+  onSubmit,
   disabled = false,
   draft = null,
 }: ChatInputProps) {
-  const [message, setMessage] = useState("");
-  const [appliedDraftId, setAppliedDraftId] = useState<number | null>(null);
-
-  // Adjusting state while rendering (not in an effect): applies each failed
-  // draft once, and never overwrites something the user has typed since.
-  if (draft && draft.id !== appliedDraftId) {
-    setAppliedDraftId(draft.id);
-
-    if (!message.trim()) setMessage(draft.text);
-  }
-
-  const handleSend = () => {
-    if (!message.trim() || disabled) return;
-
-    onSend(message);
-
-    setMessage("");
-  };
+  const { message, setMessage, submit } = useDraftInput({
+    onSubmit,
+    disabled,
+    draft,
+  });
 
   return (
     <div className="border-t bg-white p-6">
@@ -47,13 +35,13 @@ export default function ChatInput({
           onChange={(e) => setMessage(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
-              handleSend();
+              submit();
             }
           }}
         />
 
         <Button
-          onClick={handleSend}
+          onClick={submit}
           disabled={disabled}
           aria-label="Send message"
         >

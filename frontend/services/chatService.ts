@@ -5,7 +5,8 @@ import type { ChatResponse } from "@/types";
 
 export async function askQuestion(
   question: string,
-  conversationId: string | null = null
+  conversationId: string | null = null,
+  signal?: AbortSignal
 ): Promise<ChatResponse> {
   // Omit conversation_id entirely for a new conversation.
   const body = conversationId
@@ -13,7 +14,7 @@ export async function askQuestion(
     : { question };
 
   try {
-    const response = await api.post<ChatResponse>("/chat/", body);
+    const response = await api.post<ChatResponse>("/chat/", body, { signal });
 
     return response.data;
   } catch (error) {
