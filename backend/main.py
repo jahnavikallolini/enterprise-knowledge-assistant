@@ -52,6 +52,12 @@ install_exception_handlers(app)
 
 app.add_middleware(
     CORSMiddleware,
+    # Exact origins for local development (the README's `npm run dev`), plus
+    # a pattern for Vercel deployments and previews. No wildcard.
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ],
     allow_origin_regex=r"https://enterprise-knowledge-assistant.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],

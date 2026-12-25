@@ -406,7 +406,9 @@ def test_no_listing_endpoint_exists(client):
 
 def test_main_app_mounts_the_conversation_routes():
     import main
-    paths = {route.path for route in main.app.routes}
+    # The OpenAPI document lists every served path whatever FastAPI version
+    # builds app.routes (newer ones expose included routers without a .path).
+    paths = main.app.openapi()["paths"]
     assert "/conversations/{conversation_id}" in paths and "/chat/" in paths
 
 
